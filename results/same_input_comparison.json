@@ -1,0 +1,30 @@
+{
+  "dataset_sha256": "a85784d3be1b5f25424a479b0b59c1b48c71c290a218a2ee38956e6444248f7a",
+  "profile": "authors' data_sim.csv, P-256/SHA-1, exact bit-length timing",
+  "skipped_rows": 50,
+  "sample_seed": 3,
+  "sample_count": 1000,
+  "selected_dimension": 90,
+  "lattice_dimension": 92,
+  "bounds": "geometric from N",
+  "recentering": true,
+  "reduction": ["LLL", 15, 20, 30, 40, 45, 48, 51, 53, 55],
+  "unrecentered_information_bits": 389,
+  "recentered_information_bits": 479,
+  "expected_key": "0x6511f954e065eace73c46038a648d20bf34c61599328fa40563c75f8757d6dc1",
+  "ours": {
+    "success": true,
+    "verified": true,
+    "recovered_key": "0x6511f954e065eace73c46038a648d20bf34c61599328fa40563c75f8757d6dc1",
+    "reached": "BKZ-15",
+    "seconds": 1.567673
+  },
+  "authors": {
+    "success": true,
+    "recovered_key": "0x6511f954e065eace73c46038a648d20bf34c61599328fa40563c75f8757d6dc1",
+    "reached": "BKZ-15",
+    "logged_seconds_resolution": 1,
+    "compatibility_note": "Removed the obsolete explicit BKZ.DEFAULT_STRATEGY argument for fpylll 0.6.4."
+  },
+  "same_core_result": true
+}

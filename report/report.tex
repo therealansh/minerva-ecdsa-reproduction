@@ -1,0 +1,173 @@
+\documentclass[10pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=0.8in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{microtype}
+\usepackage{xcolor}
+
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+\setlength{\parskip}{3pt}
+\setlength{\textfloatsep}{10pt plus 2pt minus 2pt}
+
+\title{\vspace{-2.2em}\textbf{Reproducing the Minerva Lattice Attack on ECDSA:}\\
+\textbf{A Study of Nonce Bit-Length Leakage and the Hidden Number Problem}}
+\author{Ansh Tyagi\\[2pt]\small Cryptography (Prof.\ Omkant Pandey) --- Final Project Report}
+\date{November 2026}
+
+\begin{document}
+\maketitle
+\vspace{-1.5em}
+
+\begin{abstract}
+\noindent
+Minerva~\cite{minerva} showed that many certified smartcards and cryptographic libraries leak the \emph{bit length} of the ECDSA nonce through timing, and that this leak suffices to recover a 256-bit private key from a few hundred to a few thousand signatures. We implement the full attack from scratch in Python: P-256 arithmetic and ECDSA, the reduction from leaky signatures to a Hidden Number Problem (HNP), Minerva's geometric bounds and recentering, the CVP-to-SVP lattice embedding, and exact key verification. Only LLL/BKZ reduction is delegated to \texttt{fpylll}. On an identical input taken from the authors' released data, our code and the authors' proof-of-concept recover the same key at the same BKZ stage. In simulation, we recover keys from as few as 750 noiseless signatures, confirm that recentering moves the success curve to roughly half as many signatures, map success across lattice dimension and BKZ block size, and measure how recovery collapses once Gaussian timing noise exceeds about $0.4$ nonce bits. Our curves follow the paper's trends and match its success rates from about 1{,}250 signatures upward, while needing more signatures at the low end.
+\end{abstract}
+
+\section{Introduction}
+
+ECDSA signs with a fresh secret nonce $k$ for every signature. It is well known that partial knowledge of many nonces reveals the long-term private key: Boneh and Venkatesan introduced the Hidden Number Problem~\cite{bv96}, and Nguyen and Shparlinski turned it into a lattice attack on (EC)DSA with partially known nonces~\cite{ns03}. Minerva~\cite{minerva} found that this is not a theoretical concern. Scalar multiplication in many implementations runs for a number of iterations equal to the bit length of $k$, so signing time reveals how many leading zero bits the nonce has. Each such leak is tiny (most nonces have zero or one leading zero), but a lattice can combine hundreds of them.
+
+This project reproduces that attack in a controlled setting. The leakage is simulated (Minerva's \texttt{sim} profile), so every experiment is exact and repeatable: a key counts as recovered only if the candidate $\hat x$ satisfies $\hat x G = Q$. Our contributions are:
+\begin{itemize}\setlength\itemsep{0pt}
+  \item a from-scratch implementation of the attack, validated against the authors' code on identical input (\S\ref{sec:impl});
+  \item the three evaluations the proposal called for: success rate against the number of signatures $N$, the effect of lattice dimension and BKZ block size, and tolerance to timing noise (\S\ref{sec:results});
+  \item a comparison with the paper's published curves, used as a sanity check rather than an exact replication (\S\ref{sec:compare}).
+\end{itemize}
+Throughout, we separate what Minerva \emph{reports}, what we \emph{measured}, and our \emph{interpretation}.
+
+\section{Background: from timing to a lattice}
+
+\paragraph{ECDSA and the leak.}
+Let $G$ generate the P-256 group of prime order $n$, let $x$ be the private key and $Q = xG$. To sign a hash $z$, the signer draws $k \in [1, n)$, sets $r = (kG)_x \bmod n$ and $s = k^{-1}(z + rx) \bmod n$. Rearranging,
+\begin{equation}
+  k \equiv t\,x - u \pmod n, \qquad t = r s^{-1},\quad u = -z s^{-1}. \label{eq:hnp}
+\end{equation}
+Every signature therefore yields a new linear relation in the \emph{same} unknown $x$, with $t, u$ public. If timing indicates that $k$ has at least $\ell$ leading zero bits, then $0 \le k < n/2^{\ell}$, a bound on the hidden value in~\eqref{eq:hnp}. This is why the leak is fatal for ECDSA but not for key generation or static ECDH: there, a single scalar is used once or repeatedly, so its bit length reveals at most a few bits in total, whereas ECDSA hands the attacker a fresh, linearly related equation per signature. The root cause in the implementations Minerva studied is a scalar-multiplication loop whose length depends on the nonce's bit length (for example, a ladder that starts at the most significant set bit, often because incomplete addition formulas cannot handle the point at infinity). Complete addition formulas~\cite{rcb16} and a fixed iteration count remove the leak.
+
+\paragraph{Geometric bounds.}
+Real timings are not calibrated bit lengths, so Minerva only \emph{ranks} them. A uniform nonce has at least $\ell$ leading zeros with probability $2^{-\ell}$, so among $N$ signatures roughly $N/2^{\ell}$ have $\ell$ or more. Sorting by time and assigning the $j$-th fastest signature the bound $\ell_j = \lfloor \log_2(N/j) \rfloor$ turns ranks into bounds without knowing any exact lengths. We keep the $D$ fastest signatures and drop bounds below 2 bits, which contribute nothing. The total information $\sum_j \ell_j$ must comfortably exceed the 256 bits of $x$; since a nonce carries on average about $3/4$ of a usable bit, the information-theoretic estimate is $N \approx \tfrac43\,|x| \approx 342$ signatures~\cite{minerva}. In practice more are needed because the bounds are heuristic: a few of the fastest nonces are always longer than their assigned bound.
+
+\paragraph{Recentering.}
+The bound $0 \le k < n/2^\ell$ is one-sided. Writing it as $|2^{\ell+1}k - n| < n$ centres the interval at zero and gains one bit per inequality. For $N = 1000$, $D = 90$ this raises the estimated information from 389 to 479 bits.
+
+\paragraph{Lattice embedding and reduction.}
+Scale inequality $i$ by $2^{\ell_i}$ (with $\ell_i$ including the extra recentering bit) so all errors are below $n$. The rows of the $(D+2)\times(D+2)$ basis are
+\[
+  2^{\ell_i} n\, \mathbf e_i \;(i = 1..D), \qquad
+  \bigl(2^{\ell_1} t_1, \dots, 2^{\ell_D} t_D,\; 1,\; 0\bigr), \qquad
+  \bigl(2^{\ell_1} u_1 + c, \dots, 2^{\ell_D} u_D + c,\; 0,\; n\bigr),
+\]
+with $c = n$ under recentering and $c = 0$ otherwise. The combination $x\cdot(\text{row } D{+}1) - (\text{row } D{+}2) + \sum_i m_i(\text{row } i)$ equals $(2^{\ell_1}k_1 - c, \dots, 2^{\ell_D}k_D - c, x, -n)$, whose first $D$ coordinates are all below $n$: an unusually short vector. This is the standard embedding of the CVP instance into an SVP instance~\cite{minerva,ns03}. We reduce with LLL~\cite{lll}, then progressive BKZ~\cite{se94} with block sizes $15, 20, 30, 40, 45, 48, 51, 53, 55$, as in Minerva~\S4.5, and after every stage test each basis row's key coordinate $\pm v$ by checking $vG = Q$. Recovery is not guaranteed: it requires enough correct bounds and enough reduction.
+
+\section{Implementation and validation}\label{sec:impl}
+
+The attack is one Python module (\texttt{minerva\_demo.py}). P-256 field and group arithmetic, ECDSA signing and verification, the HNP transformation, bounds, recentering, the lattice, and key verification are written from the paper and standards; \texttt{fpylll} 0.6.4~\cite{fpylll} supplies only LLL and BKZ. The code was written before consulting the authors' repository, which was used only afterwards to compare behaviour. Correctness is checked at three levels:
+\begin{enumerate}\setlength\itemsep{0pt}
+  \item \textbf{Standards.} ECDSA reproduces the RFC~6979 P-256/SHA-256 test vector~\cite{rfc6979}, and every generated signature satisfies~\eqref{eq:hnp}.
+  \item \textbf{Same input as the authors.} On the authors' released noiseless \texttt{data\_sim.csv} (checksum-verified, 1{,}000 signatures, sample seed 3, $D = 90$), our implementation and the authors' proof-of-concept both recover the same key at BKZ-15, and both report 389 and 479 bits of information without and with recentering.
+  \item \textbf{No ground truth leaks.} The attack receives only signatures, timings and $Q$; success is declared only when $\hat x G = Q$.
+\end{enumerate}
+
+\paragraph{Experimental setup.}
+Each seed generates a fresh key and signatures; smaller $N$ uses a prefix of the same list, so cells for one seed are nested. Leakage follows the proposal's model $L = \mathit{base} + \mathit{iter\_time}\cdot B + \mathcal N(0,\sigma^2)$, where $B$ is the nonce bit length. Because the attack only ranks timings, \textit{base} and \textit{iter\_time} are irrelevant and $\sigma$ is measured in loop iterations, i.e.\ nonce bits. Every run uses five seeds per cell and a 20-second cutoff; a run that times out counts as a failure in success rates. Runs execute in separate processes, seven to ten at a time on a 14-core Apple Silicon machine. The noiseless sweep covers $N \in \{500, 750, \dots, 3000\}$, $D \in \{50, 60, \dots, 140\}$ and recentering on and off (800 runs).
+
+\section{Results}\label{sec:results}
+
+\subsection{Success rate against the number of signatures}
+
+Figure~\ref{fig:vsn} (top) shows the success rate averaged over all ten dimensions. With recentering, the first key is recovered at $N = 750$ and the rate climbs to 0.70 at 1{,}000, 0.94 at 1{,}250 and 1.0 by 2{,}000. Without recentering nothing succeeds below 1{,}500 signatures, and the rate reaches 0.60 only at 2{,}000. Recentering therefore moves the 50\% point from about 1{,}900 to about 900 signatures, roughly halving the data requirement, exactly the qualitative effect Minerva reports.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.8\linewidth]{figures/success_vs_signatures_vs_paper.pdf}
+  \caption{Success probability against the number of signatures. Solid lines with dots: this project (five seeds per dimension, averaged over $D = 50..140$ step 10 in the top panel and $D = 60..140$ step 20 in the bottom panel). Dashed lines: Minerva Fig.~9 and its real-data curves, read off the published figure by eye (about $\pm0.05$). Bottom: our Gaussian noise set to the $\sigma$ that Minerva's Table~2 estimates for each real dataset, against the paper's results on that real data.}
+  \label{fig:vsn}
+\end{figure}
+
+\subsection{Lattice dimension and BKZ block size}
+
+Progressive BKZ is deterministic, so one full run per (seed, $D$) tells us whether the key would have been found had reduction stopped at any block-size cap $\beta$. Figure~\ref{fig:map} shows the resulting map for $N = 1000$ with recentering. Three observations stand out. First, \textbf{LLL alone never suffices}; BKZ-15 already recovers 1--3 of 5 keys at every $D \ge 60$. Second, \textbf{$D = 50$ is too small}: it carries only 307 estimated bits against 357--664 for $D \ge 60$, and four of five runs finished BKZ-48 or beyond without the key. Third, \textbf{larger blocks add little once $D$ is adequate}: every success but one came at $\beta \le 30$, and at $\beta \ge 40$ the remaining runs mostly ran out of time instead. One seed never recovers at any dimension; its 90 fastest nonces include 25 that are longer than the geometric bound assumes, so no lattice parameter can rescue it. The full $N \times D$ grid (Figure~\ref{fig:heat}, \texttt{sim} panel) shows the same pattern at other $N$: small $D$ needs more signatures, and above $D \approx 60$ the dimension matters far less than $N$.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.56\linewidth]{figures/success_by_dimension_and_block_size.pdf}
+  \caption{Keys recovered (of five) by lattice dimension $D$ and the largest BKZ block size allowed, for 1{,}000 noiseless signatures with recentering. Hatched cells contain runs that hit the 20-second cutoff before finishing that stage; their outcome is unknown rather than a failure.}
+  \label{fig:map}
+\end{figure}
+
+\subsection{Noise tolerance}
+
+Table~\ref{tab:noise} fixes $N = 1000$, $D = 90$ and recentering, and adds Gaussian noise to the same keys and nonces. Because the attack only ranks timings, noise matters only when it reorders nonces of \emph{different} bit lengths. As a diagnostic the attacker cannot see, we count how many of the 90 selected nonces violate their assigned bound. Up to $\sigma \approx 0.3$ bits the count barely moves and recovery is unaffected (the extra success at $\sigma = 0.1$--$0.3$ is one seed whose selected set changed, i.e.\ sampling variation). From $\sigma = 0.4$ violations climb quickly and recovery collapses, reaching zero at $\sigma = 0.75$ with 26 wrong bounds. The lattice tolerates only a handful of wrong inequalities, so noisier leakage must be paid for with more signatures, as the bottom panel of Figure~\ref{fig:vsn} confirms: at $\sigma = 0.895$ the attack needs about 3{,}000 signatures, and at $\sigma \approx 1.2$--$1.35$ about 4{,}000--6{,}000.
+
+\begin{table}[t]
+  \centering\small
+  \caption{Noise tolerance at $N = 1000$, $D = 90$, recentering on, five seeds. $\sigma$ is the standard deviation of Gaussian timing noise in nonce bits. Wrong bounds: median number of the 90 selected nonces that are longer than their assigned bound.}
+  \label{tab:noise}
+  \begin{tabular}{@{}lcccccccc@{}}
+    \toprule
+    $\sigma$ (bits) & 0 & 0.1 & 0.2 & 0.3 & 0.4 & 0.5 & 0.75 & 1.0 \\
+    \midrule
+    Keys recovered  & 3/5 & 4/5 & 4/5 & 4/5 & 2/5 & 2/5 & 0/5 & 0/5 \\
+    Wrong bounds (median) & 2 & 2 & 2 & 4 & 7 & 9 & 26 & 36 \\
+    Median runtime (s) & 3.4 & 2.2 & 2.2 & 3.6 & 20$^\dagger$ & 20$^\dagger$ & 20$^\dagger$ & 20$^\dagger$ \\
+    \bottomrule
+  \end{tabular}\\[2pt]
+  {\footnotesize $^\dagger$ cutoff reached by the median run.}
+\end{table}
+
+\subsection{Comparison with Minerva}\label{sec:compare}
+
+Minerva's evaluation is far larger than ours: $N$ from 500 to 10{,}000 in steps of 100, $D$ from 50 to 140 in steps of 2, and five tries per cell, at a cost of over 18 core-years~\cite{minerva}. We therefore treat it as a sanity check of trends, not a target to match. Table~\ref{tab:compare} compares the smallest $N$ with any success; Figure~\ref{fig:vsn} compares whole curves.
+
+\begin{table}[t]
+  \centering\small
+  \caption{Smallest number of signatures with at least one verified recovery. Minerva values are quoted from its \S\S6.2 and 6.4. Our grid steps are 250--1{,}000 signatures (the paper's are 100), so our values can overshoot by one step.}
+  \label{tab:compare}
+  \begin{tabular}{@{}lrr@{}}
+    \toprule
+    Setting & Minerva (real data) & This project (simulated) \\
+    \midrule
+    Noiseless, no recentering & 1{,}000 & 1{,}500 \\
+    Noiseless, recentering & 500 & 750 \\
+    tpm: real data vs Gaussian $\sigma = 0.895$ & 900 & 2{,}000 \\
+    card: real data vs Gaussian $\sigma = 1.215$ & 2{,}100 & 4{,}000 \\
+    sw: real data vs Gaussian $\sigma = 1.354$ & 1{,}200 & 4{,}000 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Where we agree.} Recentering shifts the whole curve left by a similar factor (the paper's 50\% points are about 660 and 1{,}400 signatures; ours about 900 and 1{,}900). From about 1{,}250 signatures our recentered curve matches the paper's (0.94, 0.96, 1.0 at 1{,}250, 1{,}500, 2{,}000 against roughly 0.91, 0.96, 1.0). Small dimensions need more signatures, as in the paper's Fig.~5. Gaussian noise at the tpm level tracks the paper's real tpm curve closely.
+
+\paragraph{Where we differ.} Below about 1{,}000 signatures we need more data than the paper. Every failure in our 20-second sweep was a timeout, with most runs stopped inside BKZ-40, whereas the paper ran the full schedule for seconds to minutes. Raising the cutoff to 300 seconds at $N = 750$ lifted our success from 9/50 to 15/50 runs (paper: about 0.61), while $N = 500$ stayed at 0/50 (paper: about 0.14). For $D \ge 70$ most runs were still inside BKZ-40 after 300 seconds. A likely reason is that the current \texttt{fpylll} release lacks the pruning strategies the authors' code loaded, so our BKZ uses full enumeration, which is much slower at block size 40 and above~\cite{cn11}; we did not test this. Finally, a single Gaussian $\sigma$ does not predict difficulty on the card and sw data: our card-level noise is much easier than the real card data, and our sw-level noise much harder than the real sw data. Our interpretation is that the attack only uses the fastest signatures, so what matters is the noise in that tail, which a whole-dataset $\sigma$ can overstate (sw) or miss when outliers are heavy (card).
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.86\linewidth]{figures/success_heatmaps_vs_paper.pdf}
+  \caption{Heatmap of success rate (out of 5 tries) for geometric bounds with recentering, drawn in the style of Minerva Fig.~5. Top right: noiseless leakage. Other panels: our simulated Gaussian timing noise at the $\sigma$ that Minerva's Table~2 estimates for the named dataset; none of them uses the real card, sw or tpm data. Red dashed line: smallest $N$ with any success. Each cell spans halfway to its neighbouring grid points.}
+  \label{fig:heat}
+\end{figure}
+
+\section{Limitations and conclusion}
+
+Our evidence is synthetic: no physical side channel was measured, and the only real data used is the authors' noiseless simulated artifact. Five seeds per cell give trends, not precise probabilities. The Gaussian noise model is a simplification, which the card and sw comparison makes visible. The 20-second cutoff makes our low-$N$ results conservative.
+
+Within those limits, the reproduction confirms Minerva's central claim: leaking only the bit length of ECDSA nonces is enough to recover a P-256 private key from about a thousand signatures. A from-scratch implementation recovers keys from 750 noiseless signatures, agrees exactly with the authors' code on shared input, and shows the mechanisms behind the attack: geometric bounds turn timing ranks into HNP inequalities, recentering is worth roughly half the signatures, a modest BKZ block size suffices once the lattice dimension is adequate, and noise above about 0.4 nonce bits must be compensated with more signatures. The fix is equally clear: scalar multiplication must take time independent of the nonce, using a fixed iteration count with complete addition formulas~\cite{rcb16}.
+
+\small
+\begin{thebibliography}{99}\setlength\itemsep{0pt}
+\bibitem{minerva} J.~Jan\v{c}\'ar, V.~Sedl\'a\v{c}ek, P.~\v{S}venda, M.~S\'ys. Minerva: The curse of ECDSA nonces. \emph{IACR Trans.\ Cryptogr.\ Hardw.\ Embed.\ Syst.}, 2020(4):281--308, 2020.
+\bibitem{bv96} D.~Boneh, R.~Venkatesan. Hardness of computing the most significant bits of secret keys in Diffie--Hellman and related schemes. In \emph{CRYPTO~'96}, LNCS 1109, pp.~129--142, 1996.
+\bibitem{ns03} P.~Q.~Nguyen, I.~E.~Shparlinski. The insecurity of the elliptic curve digital signature algorithm with partially known nonces. \emph{Designs, Codes and Cryptography}, 30(2):201--217, 2003.
+\bibitem{rcb16} J.~Renes, C.~Costello, L.~Batina. Complete addition formulas for prime order elliptic curves. In \emph{EUROCRYPT 2016}, LNCS 9665, pp.~403--428, 2016.
+\bibitem{lll} A.~K.~Lenstra, H.~W.~Lenstra, L.~Lov\'asz. Factoring polynomials with rational coefficients. \emph{Mathematische Annalen}, 261:515--534, 1982.
+\bibitem{se94} C.-P.~Schnorr, M.~Euchner. Lattice basis reduction: improved practical algorithms and solving subset sum problems. \emph{Mathematical Programming}, 66:181--199, 1994.
+\bibitem{cn11} Y.~Chen, P.~Q.~Nguyen. BKZ 2.0: Better lattice security estimates. In \emph{ASIACRYPT 2011}, LNCS 7073, pp.~1--20, 2011.
+\bibitem{fpylll} The FPLLL development team. \texttt{fpylll}, a Python wrapper for the \texttt{fplll} lattice reduction library. \url{https://github.com/fplll/fpylll}.
+\bibitem{rfc6979} T.~Pornin. Deterministic usage of the Digital Signature Algorithm (DSA) and Elliptic Curve Digital Signature Algorithm (ECDSA). RFC 6979, 2013.
+\end{thebibliography}
+
+\end{document}

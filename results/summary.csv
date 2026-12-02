@@ -1,0 +1,7 @@
+samples,recenter,successes,trials,median_seconds
+500,False,0,5,20.0
+500,True,0,5,20.0
+750,False,0,5,20.0
+750,True,1,5,20.0
+1000,False,0,5,20.0
+1000,True,3,5,5.743749
