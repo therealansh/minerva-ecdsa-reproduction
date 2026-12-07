@@ -1,6 +1,6 @@
-# Reproducing the Minerva Lattice Attack on ECDSA
+# Understanding and Reproducing Minerva: Recovering ECDSA Keys from Nonce Bit-Length Leakage
 
-**Ansh Tyagi** — Cryptography (Prof. Omkant Pandey), Final Project, November 2026
+**Ansh Tyagi** — Stony Brook University — Cryptography (Prof. Omkant Pandey), Final Project, December 2026
 
 Full report: [`report/report.pdf`](report/report.pdf)
 

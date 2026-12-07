@@ -272,40 +272,32 @@ def _ptext(root, x, y, content, size=11, anchor="middle", rotate=False):
         node.set("transform", f"rotate(-90 {x:.1f} {y:.1f})")
 
 
-def _edges(values):
-    """Cell boundaries halfway between grid points, like matplotlib's pcolormesh on an uneven grid."""
-    mids = [(a + b) / 2 for a, b in zip(values, values[1:])]
-    return [values[0] - (mids[0] - values[0])] + mids + [values[-1] + (values[-1] - mids[-1])]
-
-
-def _heatmap(root, x0, y0, w, h, title, cells, sigma, ns, dims, xticks, xlabel, ylabel):
-    """One panel in the style of Minerva Fig. 5: linear N and D axes, viridis cells, red dashes at min(N)."""
-    xe, ye = _edges(ns), _edges(dims)
-    sx = lambda v: x0 + w * (v - xe[0]) / (xe[-1] - xe[0])
-    sy = lambda v: y0 + h - h * (v - ye[0]) / (ye[-1] - ye[0])
+def _heatmap(root, x0, y0, w, h, title, cells, sigma, ns, dims, xlabel, ylabel):
+    """One panel in the style of Minerva Fig. 5: one viridis tile per measured (N, D), labelled with keys
+    recovered of 5. N is evenly spaced (not to scale) so the coarse noisy grids don't stretch into wide blocks.
+    Red dashes sit just left of the first column with any success."""
+    cw, ch = w / len(ns), h / len(dims)
     for j, n in enumerate(ns):
         for i, dim in enumerate(dims):
             ok, total = cells.get((sigma, n, dim, True), (0, 0))
             if not total:
                 continue
-            rect = ET.SubElement(root, "rect", x=f"{sx(xe[j]):.2f}", y=f"{sy(ye[i + 1]):.2f}",
-                                 width=f"{sx(xe[j + 1]) - sx(xe[j]) + 0.4:.2f}",  # +0.4 hides seams
-                                 height=f"{sy(ye[i]) - sy(ye[i + 1]) + 0.4:.2f}",
-                                 fill=VIRIDIS[round(10 * ok / total)], attrib={"shape-rendering": "crispEdges"})
+            x, y = x0 + j * cw, y0 + h - (i + 1) * ch
+            rect = ET.SubElement(root, "rect", x=f"{x + 1:.2f}", y=f"{y + 1:.2f}", width=f"{cw - 2:.2f}",
+                                 height=f"{ch - 2:.2f}", fill=VIRIDIS[round(10 * ok / total)])
             ET.SubElement(rect, "title").text = f"N={n:,}, D={dim}: {ok}/{total} verified"
+            label = _text(root, x + cw / 2, y + ch / 2 + 3.5, str(ok), 10, "middle",
+                          "white" if ok / total < 0.6 else "black")
+            label.set("font-family", PAPER_FONT)
     first = min((n for (s, n, _, rec), (ok, _) in cells.items() if s == sigma and rec and ok), default=None)
     if first:
-        _line(root, sx(first), y0, sx(first), y0 + h, "#d62728", 1.2, "4 3")
-    ET.SubElement(root, "rect", x=str(x0), y=str(y0), width=str(w), height=str(h), fill="none",
-                  stroke="black", attrib={"stroke-width": "0.8"})
-    for tick in xticks:
-        if xe[0] <= tick <= xe[-1]:
-            _line(root, sx(tick), y0 + h, sx(tick), y0 + h + 4, "black", 0.8)
-            _ptext(root, sx(tick), y0 + h + 16, str(tick), 10)
-    for tick in range(60, 141, 20):
-        if ye[0] <= tick <= ye[-1]:
-            _line(root, x0 - 4, sy(tick), x0, sy(tick), "black", 0.8)
-            _ptext(root, x0 - 7, sy(tick) + 3.5, str(tick), 10, "end")
+        x = x0 + ns.index(first) * cw
+        _line(root, x, y0 - 2, x, y0 + h + 2, "#d62728", 1.5, "4 3")
+    for j, n in enumerate(ns):
+        _ptext(root, x0 + (j + 0.5) * cw, y0 + h + 16, f"{n:,}", 10)
+    for i, dim in enumerate(dims):
+        if dim % 20 == 0:
+            _ptext(root, x0 - 7, y0 + h - (i + 0.5) * ch + 3.5, str(dim), 10, "end")
     _ptext(root, x0 + w / 2, y0 - 6, title, 12)
     if xlabel:
         _ptext(root, x0 + w / 2, y0 + h + 32, "Number of signatures (N)", 10)
@@ -334,7 +326,7 @@ def render_heatmaps(trials, noisy, output):
         col, row = k % 2, k // 2
         title = "sim (noiseless)" if name == "sim" else f"Gaussian σ = {sigma} ({name} level)"
         _heatmap(root, left + col * (w + gap_x), top + row * (h + gap_y), w, h, title, data, sigma, xs, ds,
-                 range(1000, 7001, 1000) if xs[-1] > 3000 else range(500, 3001, 500), row == 1, col == 0)
+                 row == 1, col == 0)
     bar_x, bar_w = left + 2 * w + gap_x + 18, 14
     grad = ET.SubElement(ET.SubElement(root, "defs"), "linearGradient", id="viridis", x1="0", y1="1", x2="0", y2="0")
     for i, colour in enumerate(VIRIDIS):

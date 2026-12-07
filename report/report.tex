@@ -13,10 +13,11 @@
 \setlength{\parskip}{3pt}
 \setlength{\textfloatsep}{10pt plus 2pt minus 2pt}
 
-\title{\vspace{-2.2em}\textbf{Reproducing the Minerva Lattice Attack on ECDSA:}\\
-\textbf{A Study of Nonce Bit-Length Leakage and the Hidden Number Problem}}
-\author{Ansh Tyagi\\[2pt]\small Cryptography (Prof.\ Omkant Pandey) --- Final Project Report}
-\date{November 2026}
+\title{\vspace{-2.2em}\textbf{Understanding and Reproducing Minerva:}\\
+\textbf{Recovering ECDSA Keys from Nonce Bit-Length Leakage}}
+\author{Ansh Tyagi\\[2pt]Stony Brook University\\[2pt]\small Cryptography (Prof.\ Omkant Pandey) --- Final Project Report\\[2pt]
+\small Code and data: \url{https://github.com/therealansh/minerva-ecdsa-reproduction}}
+\date{December 2026}
 
 \begin{document}
 \maketitle
@@ -147,7 +148,7 @@ Minerva's evaluation is far larger than ours: $N$ from 500 to 10{,}000 in steps 
 \begin{figure}[t]
   \centering
   \includegraphics[width=0.86\linewidth]{figures/success_heatmaps_vs_paper.pdf}
-  \caption{Heatmap of success rate (out of 5 tries) for geometric bounds with recentering, drawn in the style of Minerva Fig.~5. Top right: noiseless leakage. Other panels: our simulated Gaussian timing noise at the $\sigma$ that Minerva's Table~2 estimates for the named dataset; none of them uses the real card, sw or tpm data. Red dashed line: smallest $N$ with any success. Each cell spans halfway to its neighbouring grid points.}
+  \caption{Keys recovered (out of 5 tries) for geometric bounds with recentering, in the style of Minerva Fig.~5. Each tile is one measured $(N, D)$ point; the $N$ axis is evenly spaced, not to scale. Top right: noiseless leakage. Other panels: our simulated Gaussian timing noise at the $\sigma$ that Minerva's Table~2 estimates for the named dataset; none of them uses the real card, sw or tpm data. Red dashed line: left edge of the smallest $N$ with any success.}
   \label{fig:heat}
 \end{figure}
 
